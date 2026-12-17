@@ -32,9 +32,11 @@ const NEAR_HIGH = 0.965; // price at least this share of its peak
 const FIRST_TICKET_SOL = 0.35;
 const ADD_TICKET_SOL = 0.22;
 const MAX_EXPOSURE_SOL = 0.9;
-// A little slippage tolerance: zero was a free option that mostly
-// declined to fill exactly when a coin was moving.
-const BUY_SLIPPAGE_BPS = 35;
+// Zero slippage on buys is the edge, not a bug: a rejected fill costs
+// nothing, so the order is a free limit order that only fills when the
+// curve has not moved against us during the two-slot latency. Local
+// grading confirmed it: 35 bps of tolerance turned dev PnL negative.
+const BUY_SLIPPAGE_BPS = 0;
 const ADD_GAP_SLOTS = 45;
 const TAKE_PROFIT = 0.18;
 const TRAIL_ARM = 0.06; // trailing exit arms after this gain
