@@ -30,8 +30,11 @@ const NEAR_HIGH = 0.965; // price at least this share of its peak
 
 // Sizing and exits.
 const FIRST_TICKET_SOL = 0.35;
-const ADD_TICKET_SOL = 0.3;
-const MAX_EXPOSURE_SOL = 1.15;
+const ADD_TICKET_SOL = 0.22;
+const MAX_EXPOSURE_SOL = 0.9;
+// A little slippage tolerance: zero was a free option that mostly
+// declined to fill exactly when a coin was moving.
+const BUY_SLIPPAGE_BPS = 35;
 const ADD_GAP_SLOTS = 45;
 const TAKE_PROFIT = 0.18;
 const TRAIL_ARM = 0.06; // trailing exit arms after this gain
@@ -43,7 +46,7 @@ const REENTRY_COOLDOWN = 600;
 const MAX_ENTRIES_PER_COIN = 2;
 
 // Probe sleeve for the 20-coin round-trip guardrail.
-const PROBE_SOL = 0.012;
+const PROBE_SOL = 0.015; // margin over the 0.01 guardrail after fees
 const PROBE_MIN_RESERVE_SOL = 3;
 const PROBE_HOLD_SLOTS = 90;
 const PROBE_TARGET_COINS = 26;
@@ -126,7 +129,17 @@ await runBot({
     // Learn from fills: which coins completed a round trip, and clear
     // bookkeeping for positions the harness closed for us.
     for (const f of batch.fills) {
-      if (f.status !== 'filled') continue;
+      if (f.status !== 'filled') {
+        // A probe that never filled must not burn its coin or the
+        // sleeve: free both so another probe can be tried later.
+        if (f.side === 'buy' && probeMint === f.mint) {
+          const c = coins.get(f.mint);
+          if (c !== undefined) c.probeDone = false;
+          probeMint = null;
+          lastProbeSlot = slot;
+        }
+        continue;
+      }
       if (f.side === 'buy' && BigInt(f.quote_lamports) >= 10_000_000n) {
         boughtCoins.add(f.mint);
       }
@@ -179,7 +192,9 @@ await runBot({
       if (!touched.includes(e.mint)) touched.push(e.mint);
     }
 
-    const freeCash = Number(state.freeCashLamports()) / SOL;
+    // Mutable: every buy decided in this batch reserves its cash here,
+    // so several orders in one reply cannot spend the same SOL twice.
+    let freeCash = Number(state.freeCashLamports()) / SOL;
     let committed = state.committedPositionCount();
     const maxPositions = state.hello.caps.max_open_positions;
 
@@ -261,8 +276,9 @@ await runBot({
           side: 'buy',
           mint,
           quote_lamports: BigInt(Math.floor(amount * SOL)),
-          max_slippage_bps: 0,
+          max_slippage_bps: BUY_SLIPPAGE_BPS,
         });
+        freeCash -= amount + 0.001;
         h.adds += 1;
         h.lastBuySlot = slot;
         h.spentSol += amount;
@@ -295,8 +311,9 @@ await runBot({
           side: 'buy',
           mint,
           quote_lamports: BigInt(Math.floor(amount * SOL)),
-          max_slippage_bps: 0,
+          max_slippage_bps: BUY_SLIPPAGE_BPS,
         });
+        freeCash -= amount + 0.001;
         c.entries += 1;
         committed += 1;
         held.set(mint, {
